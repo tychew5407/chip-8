@@ -40,7 +40,7 @@ typedef struct {
 /* Initializes chip_8 state to proceed with program execution.
  * Returns true if initialization was successful, and false otherwise.
  */
-bool init_chip_8(chip_8 *c, char *filename);
+bool init_chip_8(chip_8 *c, const char *filename);
 
 // Writes to `c`'s memory at address `addr` with byte `byte`
 void write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);

@@ -7,6 +7,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <errno.h>
+#include <string.h>
+#include <assert.h>
 #include "chip-8.h"
 
 /* DEFINITIONS */
@@ -41,16 +43,16 @@ static const uint8_t DIGIT_SPRITES[DIGIT_BYTES] = {
 
 /* HELPER FUNCTION PROTOTYPES */
 static void init_font(chip_8 *c);
-static void load_program(chip_8 *c, char *filename);
+static bool load_program(chip_8 *c, const char *filename);
 
-bool init_chip_8(chip_8 *c, char *filename) {
+bool init_chip_8(chip_8 *c, const char *filename) {
     c->program_counter = PROGRAM_ADDR;
     c->stack_pointer = 0;
     memset(c->display, 0, DISPLAY_WIDTH * DISPLAY_HEIGHT);
     memset(c->keys, 0, NUM_KEYS);
 
     init_font(c);
-    return load_program(chip_8 *c, filename);
+    return load_program(c, filename);
 }
 
 void write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
@@ -66,7 +68,7 @@ static void init_font(chip_8 *c) {
 }
 
 // Loads program to memory
-static bool load_program(chip_8 *c, char *filename) {
+static bool load_program(chip_8 *c, const char *filename) {
     FILE *program_file = fopen(filename, "rb");
     
     if (!program_file) {
@@ -85,7 +87,7 @@ static bool load_program(chip_8 *c, char *filename) {
     bool too_large = (read_bytes == MAX_PROGRAM_SIZE) && fgetc(program_file) != EOF;
 
     if (too_large) {
-        fprintf(stderr, "load_program: %s is too large to load into memory.", filename);
+        fprintf(stderr, "load_program: %s is too large to load into memory.\n", filename);
         fclose(program_file);
         return false;
     }
