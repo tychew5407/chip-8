@@ -3,6 +3,9 @@
  * This file defines the CHIP-8 features.
  */
 
+#ifndef CHIP_8_H
+#define CHIP_8_H
+
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -13,6 +16,7 @@
 #define NUM_KEYS 16
 #define DISPLAY_WIDTH 64
 #define DISPLAY_HEIGHT 32
+#define INSTRUCTION_BYTES 2
 
 typedef struct {
     uint8_t registers[NUM_REGISTERS]; // 16 8-bit registers (0x00-0xFF), labeled V0 to VF.
@@ -42,5 +46,19 @@ typedef struct {
  */
 bool init_chip_8(chip_8 *c, const char *filename);
 
-// Writes to `c`'s memory at address `addr` with byte `byte`
-void write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);
+/* Reads `n` bytes from `c`'s memory at address `addr` into `buf`.
+ * Returns true if successful, and false otherwise (if addr + n is
+ * out of bounds).
+ */
+bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr);
+
+/* Writes to `c`'s memory at address `addr` with byte `byte`.
+ * Returns true if successful, and false otherwise (if addr is out
+ * of bounds).
+ */
+bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);
+
+// Clears `c`'s display.
+void clear_display(chip_8 *c);
+
+#endif

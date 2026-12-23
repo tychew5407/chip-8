@@ -48,16 +48,38 @@ static bool load_program(chip_8 *c, const char *filename);
 bool init_chip_8(chip_8 *c, const char *filename) {
     c->program_counter = PROGRAM_ADDR;
     c->stack_pointer = 0;
-    memset(c->display, 0, DISPLAY_WIDTH * DISPLAY_HEIGHT);
     memset(c->keys, 0, NUM_KEYS);
 
+    clear_display(c);
     init_font(c);
     return load_program(c, filename);
 }
 
-void write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
-    assert(addr < MEMORY_SIZE);
+bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr) {
+    if (addr + n > MEMORY_SIZE) {
+        // Out of bounds, return false
+        return false;
+    }
+
+    for (size_t i = 0; i < n; i++) {
+        buf[i] = c->memory[addr + i];
+    }
+
+    return true;
+}
+
+bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
+    if (addr >= MEMORY_SIZE) {
+        // Out of bounds, return false
+        return false;
+    }
+
     c->memory[addr] = byte;
+    return true;
+}
+
+void clear_display(chip_8 *c) {
+    memset(c->display, 0, DISPLAY_WIDTH * DISPLAY_HEIGHT);
 }
 
 // Writes the built-in font sprite information into memory

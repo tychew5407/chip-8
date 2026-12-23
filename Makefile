@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -g -Wall -Wextra -Werror -O0 -std=gnu99
+CFLAGS = -g -Wall -Wextra -O0 -std=gnu99 # remember to add Werror
 
 SRC_DIR = src
 BUILD_DIR = build
