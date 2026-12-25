@@ -12,6 +12,11 @@
 #include "chip-8.h"
 
 /* DEFINITIONS */
+#define BYTE_SIZE 8
+#define NIBBLE_SIZE 4
+
+#define FLAG_REGISTER 0xF
+
 #define NUM_DIGITS 16
 #define DIGIT_HEIGHT 5
 #define DIGIT_BYTES (DIGIT_HEIGHT * NUM_DIGITS)
@@ -22,7 +27,6 @@
 #define NUM_INSTRUCTION_CATEGORIES 16
 
 // Bitmasks for decoding instructions
-#define NIBBLE_SIZE 4
 #define NIBBLE_1 0xF000
 #define NIBBLE_2 0x0F00
 #define NIBBLE_3 0x00F0
@@ -69,8 +73,8 @@ static void op_misc_F(chip_8 *c, uint16_t instruction);
 
 // Instruction decoding helper functions
 static uint8_t get_instruction_category(uint16_t instruction);
-static uint8_t get_register_x(uint16_t instruction);
-static uint8_t get_register_y(uint16_t instruction);
+static uint8_t *get_register_x_val(chip_8 *c, uint16_t instruction);
+static uint8_t *get_register_y_val(chip_8 *c, uint16_t instruction);
 static uint8_t get_4_bit_num(uint16_t instruction);
 static uint8_t get_8_bit_num(uint16_t instruction);
 static uint16_t get_mem_addr(uint16_t instruction);
@@ -112,6 +116,7 @@ static const category_handler category_handlers[NUM_INSTRUCTION_CATEGORIES] = {
 bool init_chip_8(chip_8 *c, const char *filename) {
     c->program_counter = PROGRAM_ADDR;
     c->stack_pointer = 0;
+    c->index_register = 0;
     memset(c->keys, 0, NUM_KEYS);
 
     clear_display(c);
@@ -212,57 +217,96 @@ static bool load_program(chip_8 *c, const char *filename) {
  * listed in order of the associated instruction's
  * first nibble, ascending (0-F).
  */
+static void op_misc_0(chip_8 *c, uint16_t instruction) {
+    /* Instruction is either 0NNN, 00E0, or 00EE:
+     * - 0NNN (execute machine language routine) is a no-op for this emulator.
+     * - 00E0 will clear screen.
+     * - 00EE returns, setting PC to the stack's popped value.
+     */
 
-static void op_misc_0(chip_8 *c, uint16_t instruction) {}
-static void op_jump(chip_8 *c, uint16_t instruction) {}
+    if (instruction == CLEAR_SCREEN) {
+        clear_display(c);
+        return;
+    }
+
+    // TODO: implement 00EE
+}
+
+static void op_jump(chip_8 *c, uint16_t instruction) {
+    /* 1NNN represents the jump instruction, setting
+     * `c`'s PC to 0xNNN.
+     */
+
+    c->program_counter = get_mem_addr(instruction);
+}
+
 static void op_call(chip_8 *c, uint16_t instruction) {}
 static void op_skip_NN_eq(chip_8 *c, uint16_t instruction) {}
 static void op_skip_NN_neq(chip_8 *c, uint16_t instruction) {}
 static void op_skip_XY_eq(chip_8 *c, uint16_t instruction) {}
-static void op_set(chip_8 *c, uint16_t instruction) {}
-static void op_add(chip_8 *c, uint16_t instruction) {}
+
+static void op_set(chip_8 *c, uint16_t instruction) {
+    // 6XNN sets the register VX to the value NN.
+    *get_register_x_val(c, instruction) = get_8_bit_num(instruction);
+}
+
+static void op_add(chip_8 *c, uint16_t instruction) {
+    // 7XNN adds the value NN to register VX.
+    *get_register_x_val(c, instruction) += get_8_bit_num(instruction);
+}
+
 static void op_logic(chip_8 *c, uint16_t instruction) {}
 static void op_skip_XY_neq(chip_8 *c, uint16_t instruction) {}
-static void op_set_index(chip_8 *c, uint16_t instruction) {}
+
+static void op_set_index(chip_8 *c, uint16_t instruction) {
+    // ANNN sets register I to the value NNN.
+    c->index_register = get_mem_addr(instruction);
+}
+
 static void op_jump_offset(chip_8 *c, uint16_t instruction) {}
 static void op_random(chip_8 *c, uint16_t instruction) {}
-static void op_display(chip_8 *c, uint16_t instruction) {}
+
+static void op_display(chip_8 *c, uint16_t instruction) {
+    /* DXYN sets `c->display` to reflect a new drawn sprite
+     * N pixels tall from memory location held in
+     * `c->index_register` at the X-coord held in register
+     * VX and Y-coord held in register VY. Starting positions
+     * wrap while drawings do not wrap. If any pixels are
+     * flipped off as a result, register VF is set to 1.
+     */
+    const uint8_t pixel_height = get_4_bit_num(instruction);
+    uint8_t sprite[pixel_height];
+
+    if (!read_memory(c, sprite, pixel_height, c->index_register)) {
+        fprintf(stderr, "(`read_memory` called from `op_display`; returning without displaying...)\n");
+        return;
+    }
+    
+    const uint8_t start_x = *(get_register_x_val(c, instruction)) % DISPLAY_WIDTH;
+    const uint8_t start_y = *(get_register_y_val(c, instruction)) % DISPLAY_HEIGHT;
+
+    for (uint8_t y = start_y; y < start_y + pixel_height; y++) {
+        if (y >= DISPLAY_HEIGHT) {
+            break;
+        }
+
+        for (uint8_t x = start_x; x < start_x + BYTE_SIZE; x++) {
+            if (x >= DISPLAY_WIDTH) {
+                break;
+            }
+
+            c->display[x][y] ^= 1;
+
+            if (!c->display[x][y]) {
+                // Pixel got flipped off, so set register VF to 1.
+                c->registers[FLAG_REGISTER] = 1;
+            }
+        }
+    }
+}
+
 static void op_skip_key(chip_8 *c, uint16_t instruction) {}
 static void op_misc_F(chip_8 *c, uint16_t instruction) {}
-
-// static void op_misc_0(chip_8 *c, uint16_t instruction) {
-//     /* Instruction is either 0NNN or 00E0:
-//      * - 0NNN (execute machine language routine) is a no-op for this emulator.
-//      * - 00E0 will clear screen.
-//      */
-// 
-//     if (instruction == CLEAR_SCREEN) {
-//         clear_display(c);
-//     }
-// }
-// 
-// static void op_jump(chip_8 *c, uint16_t instruction) {
-//     /* 1NNN represents the jump instruction, setting
-//      * `c`'s PC to 0xNNN.
-//      */
-// 
-//     c->program_counter = get_mem_addr(instruction);
-// }
-// 
-// static void op_set(chip_8 *c, uint16_t instruction) {
-//     // 6XNN sets the register VX to the value NN.
-//     c->registers[get_register_x(instruction)] = get_8_bit_num(instruction);
-// }
-// 
-// static void op_add(chip_8 *c, uint16_t instruction) {
-//     // 7XNN adds the value NN to register VX.
-//     c->registers[get_register_x(instruction)] = get_8_bit_num(instruction);
-// }
-// 
-// static void op_set_index(chip_8 *c, uint16_t instruction) {
-//     // ANNN sets register I to the value NNN.
-//     c->index_register = get_mem_addr(instruction);
-// }
 
 /* DECODING HELPER FUNCTIONS */
 
@@ -273,18 +317,18 @@ static uint8_t get_instruction_category(uint16_t instruction) {
     return instruction >> (NIBBLE_SIZE * 3);
 }
 
-/* Returns the label of register X given a CHIP-8 instruction
+/* Returns a pointer to the value of register X given a CHIP-8 instruction
  * `instruction`.
  */
-static uint8_t get_register_x(uint16_t instruction) {
-    return (instruction & NIBBLE_2) >> (NIBBLE_SIZE * 2);
+static uint8_t *get_register_x_val(chip_8 *c, uint16_t instruction) {
+    return &(c->registers[(instruction & NIBBLE_2) >> (NIBBLE_SIZE * 2)]);
 }
 
-/* Returns the label of register Y given a CHIP-8 instruction
+/* Returns a pointer to the value of register Y given a CHIP-8 instruction
  * `instruction`.
  */
-static uint8_t get_register_y(uint16_t instruction) {
-    return (instruction & NIBBLE_3) >> NIBBLE_SIZE;
+static uint8_t *get_register_y_val(chip_8 *c, uint16_t instruction) {
+    return &(c->registers[(instruction & NIBBLE_3) >> NIBBLE_SIZE]);
 }
 
 /* Returns the value of 4-bit number N given a CHIP-8 instruction
