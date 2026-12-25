@@ -43,22 +43,20 @@ typedef struct {
 
 /* Initializes chip_8 state to proceed with program execution.
  * Returns true if initialization was successful, and false otherwise.
+ * Prints out errors if false is returned.
  */
 bool init_chip_8(chip_8 *c, const char *filename);
 
-/* Reads `n` bytes from `c`'s memory at address `addr` into `buf`.
- * Returns true if successful, and false otherwise (if addr + n is
- * out of bounds).
+/* Helper function that populates `instruction` with the
+ * 16-bit instruction pointed at by `c`'s program counter, then
+ * increments the PC by 2. Returns true if successful, and false
+ * otherwise (if program counter runs out of bounds). 
  */
-bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr);
+bool fetch(chip_8 *c, uint16_t *instruction);
 
-/* Writes to `c`'s memory at address `addr` with byte `byte`.
- * Returns true if successful, and false otherwise (if addr is out
- * of bounds).
+/* Helper function that decodes and executes the instruction
+ * associated with the CHIP-8 `instruction`.
  */
-bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);
-
-// Clears `c`'s display.
-void clear_display(chip_8 *c);
+void execute(chip_8 *c, uint16_t instruction);
 
 #endif

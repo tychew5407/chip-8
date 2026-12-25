@@ -19,6 +19,61 @@
 #define PROGRAM_ADDR 0x200
 #define MAX_PROGRAM_SIZE (MEMORY_SIZE - PROGRAM_ADDR)
 
+#define NUM_INSTRUCTION_CATEGORIES 16
+
+// Bitmasks for decoding instructions
+#define NIBBLE_SIZE 4
+#define NIBBLE_1 0xF000
+#define NIBBLE_2 0x0F00
+#define NIBBLE_3 0x00F0
+#define NIBBLE_4 0x000F
+#define BYTE_2 (NIBBLE_3 | NIBBLE_4)
+#define MEM_ADDR (NIBBLE_2 | BYTE_2)
+
+// Hardcoded instruction codes
+#define CLEAR_SCREEN 0x00E0
+
+/* CHIP-8 instructions fall into categories based on its first nibble.
+ * `category_handler` functions are functions that handle further 
+ * decoding and execution.
+ */
+typedef void (*category_handler)(chip_8 *c, uint16_t instruction);
+
+/* HELPER FUNCTION PROTOTYPES */
+static void init_font(chip_8 *c);
+static bool load_program(chip_8 *c, const char *filename);
+static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr);
+static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);
+static void clear_display(chip_8 *c);
+
+// Instruction category handler functions
+static void handler_0(chip_8 *c, uint16_t instruction);
+static void handler_1(chip_8 *c, uint16_t instruction);
+static void handler_2(chip_8 *c, uint16_t instruction);
+static void handler_3(chip_8 *c, uint16_t instruction);
+static void handler_4(chip_8 *c, uint16_t instruction);
+static void handler_5(chip_8 *c, uint16_t instruction);
+static void handler_6(chip_8 *c, uint16_t instruction);
+static void handler_7(chip_8 *c, uint16_t instruction);
+static void handler_8(chip_8 *c, uint16_t instruction);
+static void handler_9(chip_8 *c, uint16_t instruction);
+static void handler_A(chip_8 *c, uint16_t instruction);
+static void handler_B(chip_8 *c, uint16_t instruction);
+static void handler_C(chip_8 *c, uint16_t instruction);
+static void handler_D(chip_8 *c, uint16_t instruction);
+static void handler_E(chip_8 *c, uint16_t instruction);
+static void handler_F(chip_8 *c, uint16_t instruction);
+
+// Instruction decoding helper functions
+static uint8_t get_instruction_category(uint16_t instruction);
+static uint8_t get_register_x(uint16_t instruction);
+static uint8_t get_register_y(uint16_t instruction);
+static uint8_t get_4_bit_num(uint16_t instruction);
+static uint8_t get_8_bit_num(uint16_t instruction);
+static uint16_t get_mem_addr(uint16_t instruction);
+
+/* GLOBAL VARIABLES */
+
 /* Sprite data for built-in font. Each digit is
  * 4 pixels wide and 5 pixels tall.
  */
@@ -41,9 +96,15 @@ static const uint8_t DIGIT_SPRITES[DIGIT_BYTES] = {
     0xF0, 0x80, 0xF0, 0x80, 0x80  // F
 };
 
-/* HELPER FUNCTION PROTOTYPES */
-static void init_font(chip_8 *c);
-static bool load_program(chip_8 *c, const char *filename);
+// Indexed via the value of the instruction's first nibble (0-F)
+static const category_handler category_handlers[NUM_INSTRUCTION_CATEGORIES] = {
+    handler_0, handler_1, handler_2, handler_3,
+    handler_4, handler_5, handler_6, handler_7,
+    handler_8, handler_9, handler_A, handler_B,
+    handler_C, handler_D, handler_E, handler_F,
+};
+
+/* FUNCTION DEFINITIONS */
 
 bool init_chip_8(chip_8 *c, const char *filename) {
     c->program_counter = PROGRAM_ADDR;
@@ -55,7 +116,24 @@ bool init_chip_8(chip_8 *c, const char *filename) {
     return load_program(c, filename);
 }
 
-bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr) {
+bool fetch(chip_8 *c, uint16_t *instruction) {
+    if (!read_memory(c, (uint8_t *)instruction, INSTRUCTION_BYTES, c->program_counter)) {
+        return false;
+    }
+
+    c->program_counter += INSTRUCTION_BYTES;
+    return true;
+}
+
+void execute(chip_8 *c, uint16_t instruction) {
+    category_handlers[get_instruction_category(instruction)](c, instruction);
+}
+
+/* Reads `n` bytes from `c`'s memory at address `addr` into `buf`.
+ * Returns true if successful, and false otherwise (if addr + n is
+ * out of bounds).
+ */
+static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr) {
     if (addr + n > MEMORY_SIZE) {
         // Out of bounds, return false
         return false;
@@ -68,7 +146,11 @@ bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t 
     return true;
 }
 
-bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
+/* Writes to `c`'s memory at address `addr` with byte `byte`.
+ * Returns true if successful, and false otherwise (if addr is out
+ * of bounds).
+ */
+static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
     if (addr >= MEMORY_SIZE) {
         // Out of bounds, return false
         return false;
@@ -78,7 +160,8 @@ bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
     return true;
 }
 
-void clear_display(chip_8 *c) {
+// Clears `c`'s display.
+static void clear_display(chip_8 *c) {
     memset(c->display, 0, DISPLAY_WIDTH * DISPLAY_HEIGHT);
 }
 
@@ -120,4 +203,99 @@ static bool load_program(chip_8 *c, const char *filename) {
     }
 
     return true;
+}
+
+/* INSTRUCTION CATEGORY HANDLER FUNCTIONS */
+
+static void handler_0(chip_8 *c, uint16_t instruction) {}
+static void handler_1(chip_8 *c, uint16_t instruction) {}
+static void handler_2(chip_8 *c, uint16_t instruction) {}
+static void handler_3(chip_8 *c, uint16_t instruction) {}
+static void handler_4(chip_8 *c, uint16_t instruction) {}
+static void handler_5(chip_8 *c, uint16_t instruction) {}
+static void handler_6(chip_8 *c, uint16_t instruction) {}
+static void handler_7(chip_8 *c, uint16_t instruction) {}
+static void handler_8(chip_8 *c, uint16_t instruction) {}
+static void handler_9(chip_8 *c, uint16_t instruction) {}
+static void handler_A(chip_8 *c, uint16_t instruction) {}
+static void handler_B(chip_8 *c, uint16_t instruction) {}
+static void handler_C(chip_8 *c, uint16_t instruction) {}
+static void handler_D(chip_8 *c, uint16_t instruction) {}
+static void handler_E(chip_8 *c, uint16_t instruction) {}
+static void handler_F(chip_8 *c, uint16_t instruction) {}
+
+// static void handler_0(chip_8 *c, uint16_t instruction) {
+//     /* Instruction is either 0NNN or 00E0:
+//      * - 0NNN (execute machine language routine) is a no-op for this emulator.
+//      * - 00E0 will clear screen.
+//      */
+// 
+//     if (instruction == CLEAR_SCREEN) {
+//         clear_display(c);
+//     }
+// }
+// 
+// static void handler_1(chip_8 *c, uint16_t instruction) {
+//     /* 1NNN represents the jump instruction, setting
+//      * `c`'s PC to 0xNNN.
+//      */
+// 
+//     c->program_counter = get_mem_addr(instruction);
+// }
+// 
+// static void handler_6(chip_8 *c, uint16_t instruction) {
+//     // 6XNN sets the register VX to the value NN.
+//     c->registers[get_register_x(instruction)] = get_8_bit_num(instruction);
+// }
+// 
+// static void handler_7(chip_8 *c, uint16_t instruction) {
+//     // 7XNN adds the value NN to register VX.
+//     c->registers[get_register_x(instruction)] = get_8_bit_num(instruction);
+// }
+// 
+// static void handler_A(chip_8 *c, uint16_t instruction) {
+//     // ANNN sets register I to the value NNN.
+//     c->index_register = get_mem_addr(instruction);
+// }
+
+/* DECODING HELPER FUNCTIONS */
+
+/* Returns the instruction category (0-F) given a CHIP-8 instruction
+ * `instruction`.
+ */
+static uint8_t get_instruction_category(uint16_t instruction) {
+    return instruction >> (NIBBLE_SIZE * 3);
+}
+
+/* Returns the label of register X given a CHIP-8 instruction
+ * `instruction`.
+ */
+static uint8_t get_register_x(uint16_t instruction) {
+    return (instruction & NIBBLE_2) >> (NIBBLE_SIZE * 2);
+}
+
+/* Returns the label of register Y given a CHIP-8 instruction
+ * `instruction`.
+ */
+static uint8_t get_register_y(uint16_t instruction) {
+    return (instruction & NIBBLE_3) >> NIBBLE_SIZE;
+}
+
+/* Returns the value of 4-bit number N given a CHIP-8 instruction
+ * `instruction`.
+ */
+static uint8_t get_4_bit_num(uint16_t instruction) {
+    return instruction & NIBBLE_4;
+}
+
+/* Returns the value of 8-bit number NN given a CHIP-8 instruction
+ * `instruction`.
+ */
+static uint8_t get_8_bit_num(uint16_t instruction) {
+    return instruction & BYTE_2;
+}
+
+// Returns the memory address NNN of given CHIP-8 instruction `instruction`.
+static uint16_t get_mem_addr(uint16_t instruction) {
+    return instruction & MEM_ADDR;
 }
