@@ -46,23 +46,26 @@ static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const ui
 static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);
 static void clear_display(chip_8 *c);
 
-// Instruction category handler functions
-static void handler_0(chip_8 *c, uint16_t instruction);
-static void handler_1(chip_8 *c, uint16_t instruction);
-static void handler_2(chip_8 *c, uint16_t instruction);
-static void handler_3(chip_8 *c, uint16_t instruction);
-static void handler_4(chip_8 *c, uint16_t instruction);
-static void handler_5(chip_8 *c, uint16_t instruction);
-static void handler_6(chip_8 *c, uint16_t instruction);
-static void handler_7(chip_8 *c, uint16_t instruction);
-static void handler_8(chip_8 *c, uint16_t instruction);
-static void handler_9(chip_8 *c, uint16_t instruction);
-static void handler_A(chip_8 *c, uint16_t instruction);
-static void handler_B(chip_8 *c, uint16_t instruction);
-static void handler_C(chip_8 *c, uint16_t instruction);
-static void handler_D(chip_8 *c, uint16_t instruction);
-static void handler_E(chip_8 *c, uint16_t instruction);
-static void handler_F(chip_8 *c, uint16_t instruction);
+/* Instruction category handler functions,
+ * listed in order of the associated instruction's
+ * first nibble, ascending (0-F).
+ */
+static void op_misc_0(chip_8 *c, uint16_t instruction);
+static void op_jump(chip_8 *c, uint16_t instruction);
+static void op_call(chip_8 *c, uint16_t instruction);
+static void op_skip_NN_eq(chip_8 *c, uint16_t instruction);
+static void op_skip_NN_neq(chip_8 *c, uint16_t instruction);
+static void op_skip_XY_eq(chip_8 *c, uint16_t instruction);
+static void op_set(chip_8 *c, uint16_t instruction);
+static void op_add(chip_8 *c, uint16_t instruction);
+static void op_logic(chip_8 *c, uint16_t instruction);
+static void op_skip_XY_neq(chip_8 *c, uint16_t instruction);
+static void op_set_index(chip_8 *c, uint16_t instruction);
+static void op_jump_offset(chip_8 *c, uint16_t instruction);
+static void op_random(chip_8 *c, uint16_t instruction);
+static void op_display(chip_8 *c, uint16_t instruction);
+static void op_skip_key(chip_8 *c, uint16_t instruction);
+static void op_misc_F(chip_8 *c, uint16_t instruction);
 
 // Instruction decoding helper functions
 static uint8_t get_instruction_category(uint16_t instruction);
@@ -98,10 +101,10 @@ static const uint8_t DIGIT_SPRITES[DIGIT_BYTES] = {
 
 // Indexed via the value of the instruction's first nibble (0-F)
 static const category_handler category_handlers[NUM_INSTRUCTION_CATEGORIES] = {
-    handler_0, handler_1, handler_2, handler_3,
-    handler_4, handler_5, handler_6, handler_7,
-    handler_8, handler_9, handler_A, handler_B,
-    handler_C, handler_D, handler_E, handler_F,
+    op_misc_0, op_jump, op_call, op_skip_NN_eq,
+    op_skip_NN_neq, op_skip_XY_eq, op_set, op_add,
+    op_logic, op_skip_XY_neq, op_set_index, op_jump_offset,
+    op_random, op_display, op_skip_key, op_misc_F,
 };
 
 /* FUNCTION DEFINITIONS */
@@ -205,26 +208,29 @@ static bool load_program(chip_8 *c, const char *filename) {
     return true;
 }
 
-/* INSTRUCTION CATEGORY HANDLER FUNCTIONS */
+/* INSTRUCTION CATEGORY HANDLER FUNCTIONS:
+ * listed in order of the associated instruction's
+ * first nibble, ascending (0-F).
+ */
 
-static void handler_0(chip_8 *c, uint16_t instruction) {}
-static void handler_1(chip_8 *c, uint16_t instruction) {}
-static void handler_2(chip_8 *c, uint16_t instruction) {}
-static void handler_3(chip_8 *c, uint16_t instruction) {}
-static void handler_4(chip_8 *c, uint16_t instruction) {}
-static void handler_5(chip_8 *c, uint16_t instruction) {}
-static void handler_6(chip_8 *c, uint16_t instruction) {}
-static void handler_7(chip_8 *c, uint16_t instruction) {}
-static void handler_8(chip_8 *c, uint16_t instruction) {}
-static void handler_9(chip_8 *c, uint16_t instruction) {}
-static void handler_A(chip_8 *c, uint16_t instruction) {}
-static void handler_B(chip_8 *c, uint16_t instruction) {}
-static void handler_C(chip_8 *c, uint16_t instruction) {}
-static void handler_D(chip_8 *c, uint16_t instruction) {}
-static void handler_E(chip_8 *c, uint16_t instruction) {}
-static void handler_F(chip_8 *c, uint16_t instruction) {}
+static void op_misc_0(chip_8 *c, uint16_t instruction) {}
+static void op_jump(chip_8 *c, uint16_t instruction) {}
+static void op_call(chip_8 *c, uint16_t instruction) {}
+static void op_skip_NN_eq(chip_8 *c, uint16_t instruction) {}
+static void op_skip_NN_neq(chip_8 *c, uint16_t instruction) {}
+static void op_skip_XY_eq(chip_8 *c, uint16_t instruction) {}
+static void op_set(chip_8 *c, uint16_t instruction) {}
+static void op_add(chip_8 *c, uint16_t instruction) {}
+static void op_logic(chip_8 *c, uint16_t instruction) {}
+static void op_skip_XY_neq(chip_8 *c, uint16_t instruction) {}
+static void op_set_index(chip_8 *c, uint16_t instruction) {}
+static void op_jump_offset(chip_8 *c, uint16_t instruction) {}
+static void op_random(chip_8 *c, uint16_t instruction) {}
+static void op_display(chip_8 *c, uint16_t instruction) {}
+static void op_skip_key(chip_8 *c, uint16_t instruction) {}
+static void op_misc_F(chip_8 *c, uint16_t instruction) {}
 
-// static void handler_0(chip_8 *c, uint16_t instruction) {
+// static void op_misc_0(chip_8 *c, uint16_t instruction) {
 //     /* Instruction is either 0NNN or 00E0:
 //      * - 0NNN (execute machine language routine) is a no-op for this emulator.
 //      * - 00E0 will clear screen.
@@ -235,7 +241,7 @@ static void handler_F(chip_8 *c, uint16_t instruction) {}
 //     }
 // }
 // 
-// static void handler_1(chip_8 *c, uint16_t instruction) {
+// static void op_jump(chip_8 *c, uint16_t instruction) {
 //     /* 1NNN represents the jump instruction, setting
 //      * `c`'s PC to 0xNNN.
 //      */
@@ -243,17 +249,17 @@ static void handler_F(chip_8 *c, uint16_t instruction) {}
 //     c->program_counter = get_mem_addr(instruction);
 // }
 // 
-// static void handler_6(chip_8 *c, uint16_t instruction) {
+// static void op_set(chip_8 *c, uint16_t instruction) {
 //     // 6XNN sets the register VX to the value NN.
 //     c->registers[get_register_x(instruction)] = get_8_bit_num(instruction);
 // }
 // 
-// static void handler_7(chip_8 *c, uint16_t instruction) {
+// static void op_add(chip_8 *c, uint16_t instruction) {
 //     // 7XNN adds the value NN to register VX.
 //     c->registers[get_register_x(instruction)] = get_8_bit_num(instruction);
 // }
 // 
-// static void handler_A(chip_8 *c, uint16_t instruction) {
+// static void op_set_index(chip_8 *c, uint16_t instruction) {
 //     // ANNN sets register I to the value NNN.
 //     c->index_register = get_mem_addr(instruction);
 // }
