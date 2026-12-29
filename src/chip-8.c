@@ -321,7 +321,7 @@ static void op_display(chip_8 *c, uint16_t instruction) {
                 break;
             }
             
-            c->display[x][y] ^= sprite[y - start_y] & (1 << (BYTE_SIZE - x + start_x));
+            c->display[x][y] ^= sprite[y - start_y] & (1 << (BYTE_SIZE - 1 - x + start_x));
 
             if (!c->display[x][y]) {
                 // Pixel got flipped off, so set register VF to 1.
