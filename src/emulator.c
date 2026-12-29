@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <SDL3/SDL.h>
 #include "chip-8.h"
 
 /* DEFINITIONS */
