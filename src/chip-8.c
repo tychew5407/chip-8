@@ -24,6 +24,11 @@
 #define PROGRAM_ADDR 0x200
 #define MAX_PROGRAM_SIZE (MEMORY_SIZE - PROGRAM_ADDR)
 
+// For printing displays
+#define EMPTY_BOX "\u2591"
+#define FILLED_BOX "\u2588"
+
+// Instructions
 #define NUM_INSTRUCTION_CATEGORIES 16
 
 // Bitmasks for decoding instructions
@@ -49,6 +54,7 @@ static bool load_program(chip_8 *c, const char *filename);
 static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr);
 static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);
 static void clear_display(chip_8 *c);
+static void print_display(chip_8 *c);
 
 /* Instruction category handler functions,
  * listed in order of the associated instruction's
@@ -108,7 +114,7 @@ static const category_handler category_handlers[NUM_INSTRUCTION_CATEGORIES] = {
     op_misc_0, op_jump, op_call, op_skip_NN_eq,
     op_skip_NN_neq, op_skip_XY_eq, op_set, op_add,
     op_logic, op_skip_XY_neq, op_set_index, op_jump_offset,
-    op_random, op_display, op_skip_key, op_misc_F,
+    op_random, op_display, op_skip_key, op_misc_F
 };
 
 /* FUNCTION DEFINITIONS */
@@ -125,10 +131,11 @@ bool init_chip_8(chip_8 *c, const char *filename) {
 }
 
 bool fetch(chip_8 *c, uint16_t *instruction) {
-    if (!read_memory(c, (uint8_t *)instruction, INSTRUCTION_BYTES, c->program_counter)) {
+    uint8_t buf[INSTRUCTION_BYTES]; // MSB, LSB; since instructions are stored in big-endian
+    if (!read_memory(c, buf, INSTRUCTION_BYTES, c->program_counter)) {
         return false;
     }
-
+    (*instruction) = buf[1] | (buf[0] << BYTE_SIZE);
     c->program_counter += INSTRUCTION_BYTES;
     return true;
 }
@@ -171,6 +178,25 @@ static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
 // Clears `c`'s display.
 static void clear_display(chip_8 *c) {
     memset(c->display, 0, DISPLAY_WIDTH * DISPLAY_HEIGHT);
+    print_display(c);
+}
+
+// Helper function to print the display as ASCII chars on the terminal.
+static void print_display(chip_8 *c) {
+    printf("\033[2J\033[H");
+    fflush(stdout);
+    for (int y = 0; y < DISPLAY_HEIGHT; y++) {
+        for (int x = 0; x < DISPLAY_WIDTH; x++) {
+            if (c->display[x][y]) {
+                printf(FILLED_BOX);
+            } else {
+                printf(EMPTY_BOX);
+            }
+        }
+        printf("\n");
+    }
+    printf("\n");
+    fflush(stdout);
 }
 
 // Writes the built-in font sprite information into memory
@@ -294,8 +320,8 @@ static void op_display(chip_8 *c, uint16_t instruction) {
             if (x >= DISPLAY_WIDTH) {
                 break;
             }
-
-            c->display[x][y] ^= 1;
+            
+            c->display[x][y] ^= sprite[y - start_y] & (1 << (BYTE_SIZE - x + start_x));
 
             if (!c->display[x][y]) {
                 // Pixel got flipped off, so set register VF to 1.
@@ -303,6 +329,8 @@ static void op_display(chip_8 *c, uint16_t instruction) {
             }
         }
     }
+
+    print_display(c);
 }
 
 static void op_skip_key(chip_8 *c, uint16_t instruction) {}
@@ -314,7 +342,7 @@ static void op_misc_F(chip_8 *c, uint16_t instruction) {}
  * `instruction`.
  */
 static uint8_t get_instruction_category(uint16_t instruction) {
-    return instruction >> (NIBBLE_SIZE * 3);
+    return (instruction & NIBBLE_1) >> (NIBBLE_SIZE * 3);
 }
 
 /* Returns a pointer to the value of register X given a CHIP-8 instruction

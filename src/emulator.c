@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <errno.h>
 #include <inttypes.h>
-#include <SDL3/SDL.h>
 #include "chip-8.h"
 
 /* DEFINITIONS */
@@ -36,8 +35,6 @@ int main(int argc, char *argv[]) {
                 break;
             }
             
-            printf("Current instruction: %" PRIu16 "\n", cur_instruction);
-
             execute(&cur_device, cur_instruction);
 
             // Sleep until next CPU cycle
@@ -57,3 +54,4 @@ int main(int argc, char *argv[]) {
 
     return 0;
 }
+
