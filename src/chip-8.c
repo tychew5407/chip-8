@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <string.h>
 #include <assert.h>
+#include <time.h>
+#include <stdlib.h>
 #include "chip-8.h"
 
 /* DEFINITIONS */
@@ -24,12 +26,16 @@
 #define PROGRAM_ADDR 0x200
 #define MAX_PROGRAM_SIZE (MEMORY_SIZE - PROGRAM_ADDR)
 
+#define REGISTER_DIGITS 3 // in base 10; a register's max value goes up to 255 (3 digits)
+
 // For printing displays
 #define EMPTY_BOX "\u2591"
 #define FILLED_BOX "\u2588"
 
 // Instructions
 #define NUM_INSTRUCTION_CATEGORIES 16
+#define SET_ON_SHIFT 0 // TODO: make configurable by emulator
+#define USE_BXNN 0 // TODO: make configurable by emulator
 
 // Bitmasks for decoding instructions
 #define NIBBLE_1 0xF000
@@ -39,8 +45,22 @@
 #define BYTE_2 (NIBBLE_3 | NIBBLE_4)
 #define MEM_ADDR (NIBBLE_2 | BYTE_2)
 
-// Hardcoded instruction codes
-#define CLEAR_SCREEN 0x00E0
+// Hardcoded instruction codes/suffixes
+#define CLEAR_SCREEN 0x00E0 // 0 instructions
+#define RETURN 0x00EE
+
+#define IF_PRESSED 0x9E // E instructions
+#define IF_NOT_PRESSED 0xA1
+
+#define SET_X_TO_DT 0x07 // F instructions
+#define SET_DT_TO_X 0x15
+#define SET_ST_TO_X 0x18
+#define ADD_TO_INDEX 0x1E
+#define GET_KEY 0x0A
+#define FONT_CH 0x29
+#define CONVERT_DEC 0x33
+#define STORE_MEM 0x55
+#define LOAD_MEM 0x65
 
 /* CHIP-8 instructions fall into categories based on its first nibble.
  * `category_handler` functions are functions that handle further 
@@ -49,12 +69,13 @@
 typedef void (*category_handler)(chip_8 *c, uint16_t instruction);
 
 /* HELPER FUNCTION PROTOTYPES */
-static void init_font(chip_8 *c);
 static bool load_program(chip_8 *c, const char *filename);
 static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr);
-static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte);
+static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t bytes[], const size_t n_bytes);
 static void clear_display(chip_8 *c);
-static void print_display(chip_8 *c);
+static void print_display(chip_8 *c); // TODO: reimplement in emulator
+static bool push_stack(chip_8 *c);
+static bool pop_stack(chip_8 *c);
 
 /* Instruction category handler functions,
  * listed in order of the associated instruction's
@@ -84,6 +105,9 @@ static uint8_t *get_register_y_val(chip_8 *c, uint16_t instruction);
 static uint8_t get_4_bit_num(uint16_t instruction);
 static uint8_t get_8_bit_num(uint16_t instruction);
 static uint16_t get_mem_addr(uint16_t instruction);
+
+// Error reporting functions
+static void throw_invalid_instruction(uint16_t instruction); // TODO: exit/handle memory + stack overflow errors
 
 /* GLOBAL VARIABLES */
 
@@ -120,13 +144,15 @@ static const category_handler category_handlers[NUM_INSTRUCTION_CATEGORIES] = {
 /* FUNCTION DEFINITIONS */
 
 bool init_chip_8(chip_8 *c, const char *filename) {
+    srand(time(NULL));
+
     c->program_counter = PROGRAM_ADDR;
     c->stack_pointer = 0;
     c->index_register = 0;
     memset(c->keys, 0, NUM_KEYS);
 
     clear_display(c);
-    init_font(c);
+    write_memory(c, FONT_ADDR, DIGIT_SPRITES, DIGIT_BYTES);
     return load_program(c, filename);
 }
 
@@ -151,6 +177,8 @@ void execute(chip_8 *c, uint16_t instruction) {
 static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr) {
     if (addr + n > MEMORY_SIZE) {
         // Out of bounds, return false
+        fprintf(stderr, "Out of bounds error for read_memory\n");
+        exit(EXIT_FAILURE);
         return false;
     }
 
@@ -161,17 +189,24 @@ static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const ui
     return true;
 }
 
-/* Writes to `c`'s memory at address `addr` with byte `byte`.
+/* Writes to `c`'s memory at address `addr` with `n_bytes` bytes of
+ * `bytes`.
+ *
  * Returns true if successful, and false otherwise (if addr is out
  * of bounds).
  */
-static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t byte) {
-    if (addr >= MEMORY_SIZE) {
+static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t bytes[], const size_t n_bytes) {
+    if (addr + n_bytes > MEMORY_SIZE) {
         // Out of bounds, return false
+        fprintf(stderr, "Out of bounds error for write_memory\n");
+        exit(EXIT_FAILURE);
         return false;
     }
 
-    c->memory[addr] = byte;
+    for (size_t i = 0; i < n_bytes; i++) {
+        c->memory[addr + i] = bytes[i];
+    }
+
     return true;
 }
 
@@ -199,11 +234,30 @@ static void print_display(chip_8 *c) {
     fflush(stdout);
 }
 
-// Writes the built-in font sprite information into memory
-static void init_font(chip_8 *c) {
-    for (int i = 0; i < DIGIT_BYTES; i++) {
-        write_memory(c, FONT_ADDR + i, DIGIT_SPRITES[i]);
+/* Helper function to push the current PC onto the stack. Returns true
+ * if successful, and false if stack overflow occurs. 
+ */
+static bool push_stack(chip_8 *c) {
+    if (c->stack_pointer >= STACK_CAPACITY) {
+        return false;
     }
+
+    c->stack[c->stack_pointer] = c->program_counter;
+    c->stack_pointer++;
+    return true;
+}
+
+/* Helper function to pop from `c`'s stack. Returns true if successful,
+ * and false if stack underflow occurs.
+ */
+static bool pop_stack(chip_8 *c) {
+    if (c->stack_pointer == 0) {
+        return false;
+    }
+
+    c->stack_pointer -= 1;
+    c->program_counter = c->stack[c->stack_pointer];
+    return true;
 }
 
 // Loads program to memory
@@ -252,10 +306,10 @@ static void op_misc_0(chip_8 *c, uint16_t instruction) {
 
     if (instruction == CLEAR_SCREEN) {
         clear_display(c);
-        return;
+    } else if (instruction == RETURN && !pop_stack(c)) {
+        fprintf(stderr, "Stack underflow occurred!\n");
     }
 
-    // TODO: implement 00EE
 }
 
 static void op_jump(chip_8 *c, uint16_t instruction) {
@@ -266,10 +320,45 @@ static void op_jump(chip_8 *c, uint16_t instruction) {
     c->program_counter = get_mem_addr(instruction);
 }
 
-static void op_call(chip_8 *c, uint16_t instruction) {}
-static void op_skip_NN_eq(chip_8 *c, uint16_t instruction) {}
-static void op_skip_NN_neq(chip_8 *c, uint16_t instruction) {}
-static void op_skip_XY_eq(chip_8 *c, uint16_t instruction) {}
+static void op_call(chip_8 *c, uint16_t instruction) {
+    /* 2NNN calls the subroutine at memory location NNN,
+     * pushing the current `c`'s PC onto its stack and setting
+     * it to NNN.
+     */
+    if (!push_stack(c)) {
+        fprintf(stderr, "Stack overflow occurred!\n");
+        return;
+    }
+
+    op_jump(c, instruction);
+}
+
+static void op_skip_NN_eq(chip_8 *c, uint16_t instruction) {
+    /* 3XNN skips one instruction if the value in register VX
+     * is equal to NN.
+     */
+    if (*get_register_x_val(c, instruction) == get_8_bit_num(instruction)) {
+        c->program_counter += INSTRUCTION_BYTES;
+    }
+}
+
+static void op_skip_NN_neq(chip_8 *c, uint16_t instruction) {
+    /* 4XNN skips one instruction if the value in register VX
+     * is *not* equal to NN.
+     */
+    if (*get_register_x_val(c, instruction) != get_8_bit_num(instruction)) {
+        c->program_counter += INSTRUCTION_BYTES;
+    }
+}
+
+static void op_skip_XY_eq(chip_8 *c, uint16_t instruction) {
+    /* 5XY0 skips one instruction if the value in register VX
+     * is equal to the value in register VY.
+     */
+    if (*get_register_x_val(c, instruction) == *get_register_y_val(c, instruction)) {
+        c->program_counter += INSTRUCTION_BYTES;
+    }
+}
 
 static void op_set(chip_8 *c, uint16_t instruction) {
     // 6XNN sets the register VX to the value NN.
@@ -281,16 +370,103 @@ static void op_add(chip_8 *c, uint16_t instruction) {
     *get_register_x_val(c, instruction) += get_8_bit_num(instruction);
 }
 
-static void op_logic(chip_8 *c, uint16_t instruction) {}
-static void op_skip_XY_neq(chip_8 *c, uint16_t instruction) {}
+static void op_logic(chip_8 *c, uint16_t instruction) {
+    /* 8XYN does the appropriate arithmetic/logical operation
+     * depending on N.
+     */
+    uint8_t *register_x = get_register_x_val(c, instruction);
+    uint8_t *register_y = get_register_y_val(c, instruction);
+
+    switch (get_4_bit_num(instruction)) {
+        case 0: // Set 
+            *register_x = *register_y;
+            break;
+
+        case 1: // Binary OR
+            *register_x |= *register_y;
+            break;
+
+        case 2: // Binary AND
+            *register_x &= *register_y;
+            break;
+
+        case 3: // Logical XOR
+            *register_x ^= *register_y;
+            break;
+
+        case 4: { // Add
+            uint16_t sum = *register_x + *register_y;
+            *register_x = sum;
+            c->registers[FLAG_REGISTER] = sum > UINT8_MAX;
+            break;
+        }
+
+        case 5: { // Subtract (VX - VY)
+            int16_t diff = *register_x - *register_y;
+            *register_x = diff;
+            c->registers[FLAG_REGISTER] = diff >= 0;
+            break;
+        }
+
+        case 6: { // Bitshift right
+            if (SET_ON_SHIFT) {
+                *register_x = *register_y;
+            }
+            uint8_t flag_val = *register_x & 1;
+            *register_x >>= 1;
+            c->registers[FLAG_REGISTER] = flag_val;
+            break;
+        }
+
+        case 7: { // Subtract (VY - VX)
+            int16_t diff = *register_y - *register_x;
+            *register_x = diff;
+            c->registers[FLAG_REGISTER] = diff >= 0;
+            break;
+        }
+
+        case 0xE: // Bitshift left
+            if (SET_ON_SHIFT) {
+                *register_x = *register_y;
+            }
+            uint8_t flag_val = (*register_x & (1 << (BYTE_SIZE - 1))) >> (BYTE_SIZE - 1);
+            *register_x <<= 1;
+            c->registers[FLAG_REGISTER] = flag_val;
+            break;
+
+        default:
+            throw_invalid_instruction(instruction);
+    }
+}
+
+static void op_skip_XY_neq(chip_8 *c, uint16_t instruction) {
+    /* 9XY0 skips one instruction if the value in register VX
+     * is *not* equal to the value in register VY.
+     */
+    if (*get_register_x_val(c, instruction) != *get_register_y_val(c, instruction)) {
+        c->program_counter += INSTRUCTION_BYTES;
+    }
+}
 
 static void op_set_index(chip_8 *c, uint16_t instruction) {
     // ANNN sets register I to the value NNN.
     c->index_register = get_mem_addr(instruction);
 }
 
-static void op_jump_offset(chip_8 *c, uint16_t instruction) {}
-static void op_random(chip_8 *c, uint16_t instruction) {}
+static void op_jump_offset(chip_8 *c, uint16_t instruction) {
+    /* BNNN / BXNN jumps to the address NNN plus the value of
+     * either register V0 or VX, depending on the configuration.
+     */
+    uint8_t register_val = (USE_BXNN) ? *get_register_x_val(c, instruction) : c->registers[0];
+    c->program_counter = get_mem_addr(instruction) + register_val;
+}
+
+static void op_random(chip_8 *c, uint16_t instruction) {
+    /* CXNN generates a random number and binary ANDs it with
+     * value NN, and puts that value into register VX.
+     */
+    *get_register_x_val(c, instruction) = (rand() % UINT8_MAX) & get_8_bit_num(instruction);
+}
 
 static void op_display(chip_8 *c, uint16_t instruction) {
     /* DXYN sets `c->display` to reflect a new drawn sprite
@@ -320,10 +496,11 @@ static void op_display(chip_8 *c, uint16_t instruction) {
             if (x >= DISPLAY_WIDTH) {
                 break;
             }
-            
+
+            bool prev = c->display[x][y];
             c->display[x][y] ^= sprite[y - start_y] & (1 << (BYTE_SIZE - 1 - x + start_x));
 
-            if (!c->display[x][y]) {
+            if (prev && !c->display[x][y]) {
                 // Pixel got flipped off, so set register VF to 1.
                 c->registers[FLAG_REGISTER] = 1;
             }
@@ -333,8 +510,100 @@ static void op_display(chip_8 *c, uint16_t instruction) {
     print_display(c);
 }
 
-static void op_skip_key(chip_8 *c, uint16_t instruction) {}
-static void op_misc_F(chip_8 *c, uint16_t instruction) {}
+static void op_skip_key(chip_8 *c, uint16_t instruction) {
+    /* - EX9E skips one instruction if the key corresponding to
+     *   the value in VX is pressed.
+     * - EXA1 skips one instruction if the key corresponding to
+     *   the value in VX is *not* pressed.
+     */
+    uint8_t nn = get_8_bit_num(instruction);
+    if (nn != IF_PRESSED && nn != IF_NOT_PRESSED) {
+        throw_invalid_instruction(instruction);
+    }
+
+    c->program_counter += INSTRUCTION_BYTES * (c->keys[*get_register_x_val(c, instruction)] ^ (nn == IF_NOT_PRESSED));
+}
+
+static void op_misc_F(chip_8 *c, uint16_t instruction) {
+    /* FXNN instructions represent a wide range of miscellaneous
+     * operations depending on NN.
+     */
+    uint8_t *register_x = get_register_x_val(c, instruction);
+
+    switch (get_8_bit_num(instruction)) {
+        case SET_X_TO_DT:
+            *register_x = c->delay_timer;
+            break;
+
+        case SET_DT_TO_X:
+            c->delay_timer = *register_x;
+            break;
+
+        case SET_ST_TO_X:
+            c->sound_timer = *register_x;
+            break;
+
+        case ADD_TO_INDEX:
+            c->index_register += *register_x;
+            if (c->index_register >= MEMORY_SIZE) {
+                c->index_register %= MEMORY_SIZE;
+                c->registers[FLAG_REGISTER] = 1;
+            }
+            break;
+
+        case GET_KEY: {
+            bool key_pressed = false;
+            for (int i = 0; i < NUM_KEYS; i++) {
+                if (c->keys[i]) {
+                    key_pressed = true;
+                    *register_x = i;
+                    break;
+                }
+            }
+            
+            if (!key_pressed) {
+                c->program_counter -= INSTRUCTION_BYTES;
+            }
+            break;
+        }
+
+        case FONT_CH: {
+            uint8_t digit = *register_x & ((1 << NIBBLE_SIZE) - 1);
+            c->index_register = FONT_ADDR + digit * DIGIT_HEIGHT;
+            break;
+        }
+
+        case CONVERT_DEC: {
+            uint8_t digits[REGISTER_DIGITS] = {0};
+            uint8_t val = *register_x;
+            
+            for (int i = REGISTER_DIGITS - 1; i >= 0; i--) {
+                digits[i] = val % 10;
+                val /= 10;
+            }
+            
+            write_memory(c, c->index_register, digits, REGISTER_DIGITS);
+            break;
+        }
+
+        case STORE_MEM: {
+            const size_t n_registers = ((instruction & NIBBLE_2) >> (NIBBLE_SIZE * 2)) + 1;
+            write_memory(c, c->index_register, c->registers, n_registers);
+            break;
+        }
+
+        case LOAD_MEM: {
+            const size_t n_registers = ((instruction & NIBBLE_2) >> (NIBBLE_SIZE * 2)) + 1;
+            read_memory(c, c->registers, n_registers, c->index_register);
+            break;
+        }
+
+        default:
+            throw_invalid_instruction(instruction);
+            break;
+
+    }
+}
 
 /* DECODING HELPER FUNCTIONS */
 
@@ -377,3 +646,10 @@ static uint8_t get_8_bit_num(uint16_t instruction) {
 static uint16_t get_mem_addr(uint16_t instruction) {
     return instruction & MEM_ADDR;
 }
+
+/* ERROR REPORTING FUNCTIONS */
+static void throw_invalid_instruction(uint16_t instruction) {
+    fprintf(stderr, "%04x is an invalid instruction!\n", instruction);
+    exit(EXIT_FAILURE);
+}
+

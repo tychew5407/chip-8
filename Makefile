@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -g -Wall -Wextra -O0 -std=gnu99 # remember to add Werror
+CFLAGS = -g -Wall -Werror -Wextra -O0 -std=gnu99 
 
 # Link SDL3
 CFLAGS += -I/usr/local/include
