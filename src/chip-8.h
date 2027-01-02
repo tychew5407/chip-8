@@ -17,6 +17,7 @@
 #define DISPLAY_WIDTH 64
 #define DISPLAY_HEIGHT 32
 #define INSTRUCTION_BYTES 2
+#define TIMER_HZ 60 // timer decrements 60 times/sec
 
 typedef struct {
     uint8_t registers[NUM_REGISTERS]; // 16 8-bit registers (0x00-0xFF), labeled V0 to VF.

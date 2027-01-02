@@ -27,15 +27,20 @@
 #define MAX_PROGRAM_SIZE (MEMORY_SIZE - PROGRAM_ADDR)
 
 #define REGISTER_DIGITS 3 // in base 10; a register's max value goes up to 255 (3 digits)
+#define NO_KEY NUM_KEYS
 
 // For printing displays
 #define EMPTY_BOX "\u2591"
 #define FILLED_BOX "\u2588"
 
-// Instructions
+// Instructions/Configurations
 #define NUM_INSTRUCTION_CATEGORIES 16
-#define SET_ON_SHIFT 0 // TODO: make configurable by emulator
+#define SET_ON_SHIFT 1 // On shift instructions, set the value of VX to the value of VY
 #define USE_BXNN 0 // TODO: make configurable by emulator
+#define FX0A_WAIT_RELEASE 1 // On FX0A, resume execution only when the key is released
+#define BITWISE_RESET_VF 1 // On bitwise ops, reset VF to 0
+#define MEMORY_INCREMENT 1 // On storing/loading memory, increment I
+#define SHIFTING_SET_VY 1 
 
 // Bitmasks for decoding instructions
 #define NIBBLE_1 0xF000
@@ -73,7 +78,6 @@ static bool load_program(chip_8 *c, const char *filename);
 static bool read_memory(const chip_8 *c, uint8_t buf[], const size_t n, const uint16_t addr);
 static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t bytes[], const size_t n_bytes);
 static void clear_display(chip_8 *c);
-static void print_display(chip_8 *c); // TODO: reimplement in emulator
 static bool push_stack(chip_8 *c);
 static bool pop_stack(chip_8 *c);
 
@@ -141,6 +145,9 @@ static const category_handler category_handlers[NUM_INSTRUCTION_CATEGORIES] = {
     op_random, op_display, op_skip_key, op_misc_F
 };
 
+// For instruction FX0A: key waiting to be released if configured. 
+static uint8_t waiting_key = NO_KEY;
+
 /* FUNCTION DEFINITIONS */
 
 bool init_chip_8(chip_8 *c, const char *filename) {
@@ -149,6 +156,8 @@ bool init_chip_8(chip_8 *c, const char *filename) {
     c->program_counter = PROGRAM_ADDR;
     c->stack_pointer = 0;
     c->index_register = 0;
+    c->delay_timer = 0;
+    c->sound_timer = 0;
     memset(c->keys, 0, NUM_KEYS);
 
     clear_display(c);
@@ -213,25 +222,6 @@ static bool write_memory(chip_8 *c, const uint16_t addr, const uint8_t bytes[], 
 // Clears `c`'s display.
 static void clear_display(chip_8 *c) {
     memset(c->display, 0, DISPLAY_WIDTH * DISPLAY_HEIGHT);
-    print_display(c);
-}
-
-// Helper function to print the display as ASCII chars on the terminal.
-static void print_display(chip_8 *c) {
-    printf("\033[2J\033[H");
-    fflush(stdout);
-    for (int y = 0; y < DISPLAY_HEIGHT; y++) {
-        for (int x = 0; x < DISPLAY_WIDTH; x++) {
-            if (c->display[x][y]) {
-                printf(FILLED_BOX);
-            } else {
-                printf(EMPTY_BOX);
-            }
-        }
-        printf("\n");
-    }
-    printf("\n");
-    fflush(stdout);
 }
 
 /* Helper function to push the current PC onto the stack. Returns true
@@ -383,14 +373,23 @@ static void op_logic(chip_8 *c, uint16_t instruction) {
             break;
 
         case 1: // Binary OR
+            if (BITWISE_RESET_VF) {
+                c->registers[FLAG_REGISTER] = 0;
+            }
             *register_x |= *register_y;
             break;
 
         case 2: // Binary AND
+            if (BITWISE_RESET_VF) {
+                c->registers[FLAG_REGISTER] = 0;
+            }
             *register_x &= *register_y;
             break;
 
         case 3: // Logical XOR
+            if (BITWISE_RESET_VF) {
+                c->registers[FLAG_REGISTER] = 0;
+            }
             *register_x ^= *register_y;
             break;
 
@@ -487,6 +486,8 @@ static void op_display(chip_8 *c, uint16_t instruction) {
     const uint8_t start_x = *(get_register_x_val(c, instruction)) % DISPLAY_WIDTH;
     const uint8_t start_y = *(get_register_y_val(c, instruction)) % DISPLAY_HEIGHT;
 
+    c->registers[FLAG_REGISTER] = 0;
+
     for (uint8_t y = start_y; y < start_y + pixel_height; y++) {
         if (y >= DISPLAY_HEIGHT) {
             break;
@@ -498,7 +499,7 @@ static void op_display(chip_8 *c, uint16_t instruction) {
             }
 
             bool prev = c->display[x][y];
-            c->display[x][y] ^= sprite[y - start_y] & (1 << (BYTE_SIZE - 1 - x + start_x));
+            c->display[x][y] ^= !!(sprite[y - start_y] & (1 << (BYTE_SIZE - 1 - x + start_x)));
 
             if (prev && !c->display[x][y]) {
                 // Pixel got flipped off, so set register VF to 1.
@@ -506,8 +507,6 @@ static void op_display(chip_8 *c, uint16_t instruction) {
             }
         }
     }
-
-    print_display(c);
 }
 
 static void op_skip_key(chip_8 *c, uint16_t instruction) {
@@ -552,18 +551,27 @@ static void op_misc_F(chip_8 *c, uint16_t instruction) {
             break;
 
         case GET_KEY: {
-            bool key_pressed = false;
-            for (int i = 0; i < NUM_KEYS; i++) {
-                if (c->keys[i]) {
-                    key_pressed = true;
-                    *register_x = i;
+            if (waiting_key == NO_KEY) {
+                bool key_found = false;
+                for (int i = 0; i < NUM_KEYS; i++) {
+                    if (c->keys[i]) {
+                        key_found = true;
+                        *register_x = i;
+                        waiting_key = i;
+                        break;
+                    }
+                }
+
+                if (key_found && !FX0A_WAIT_RELEASE) {
+                    waiting_key = NO_KEY;
                     break;
                 }
+            } else if (!c->keys[waiting_key]) {
+                waiting_key = NO_KEY;
+                break;
             }
-            
-            if (!key_pressed) {
-                c->program_counter -= INSTRUCTION_BYTES;
-            }
+
+            c->program_counter -= INSTRUCTION_BYTES;
             break;
         }
 
@@ -589,12 +597,20 @@ static void op_misc_F(chip_8 *c, uint16_t instruction) {
         case STORE_MEM: {
             const size_t n_registers = ((instruction & NIBBLE_2) >> (NIBBLE_SIZE * 2)) + 1;
             write_memory(c, c->index_register, c->registers, n_registers);
+
+            if (MEMORY_INCREMENT) {
+                c->index_register += n_registers;
+            }
             break;
         }
 
         case LOAD_MEM: {
             const size_t n_registers = ((instruction & NIBBLE_2) >> (NIBBLE_SIZE * 2)) + 1;
             read_memory(c, c->registers, n_registers, c->index_register);
+
+            if (MEMORY_INCREMENT) {
+                c->index_register += n_registers;
+            }
             break;
         }
 
